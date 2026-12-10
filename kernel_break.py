@@ -74,6 +74,9 @@ SENTINEL = -7776.0  # exactly representable in fp32, fp16 and bf16
 DTYPES = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 TOL = {"float32": 1e-4, "float16": 1.5e-3, "bfloat16": 1.2e-2}  # max-normalised error; fp16/bf16 = 3 ulp
 OPS = ["softmax", "layernorm", "rowsum", "matmul", "transpose"]
+# Errors after which a CUDA context is poisoned; the case is a CRASH and the child restarts.
+FATAL_GPU_ERRORS = ("illegal memory access", "misaligned address", "device-side assert",
+                    "unspecified launch failure", "CUDA error: an illegal instruction")
 
 
 # --------------------------------------------------------------------------
@@ -252,7 +255,7 @@ def run_case(fn, case: Case, verbose: bool = False) -> Result:
         res.ms = (time.perf_counter() - t0) * 1e3
     except Exception as e:  # noqa: BLE001
         res.status = "EXCEPTION"
-        res.detail = f"{type(e).__name__}: {str(e).splitlines()[0][:160] if str(e) else ''}"
+        res.detail = f"{type(e).__name__}: {str(e).splitlines()[0][:240] if str(e) else ''}"
         if verbose:
             traceback.print_exc()
         return res
@@ -422,8 +425,14 @@ def child(kernel_path: str, start: int, out_path: str, full: bool) -> None:
             f.write(json.dumps({"started": i}) + "\n")
             f.flush()
             res = run_case(fn, cases[i])
+            fatal = res.status == "EXCEPTION" and any(
+                k in res.detail for k in FATAL_GPU_ERRORS)
+            if fatal:  # GPU context is now unusable: record, then restart in a fresh process
+                res.status = "CRASH"
             f.write(json.dumps({"i": i, **asdict(res)}) + "\n")
             f.flush()
+            if fatal:
+                sys.exit(3)
 
 
 def run_kernel_isolated(path: Path, full: bool) -> list[Result]:
@@ -449,8 +458,11 @@ def run_kernel_isolated(path: Path, full: bool) -> list[Result]:
                         results[i] = Result(**d)
             if proc.returncode == 0:
                 break
-            if last_started is None or last_started in results:
-                # crashed before running any case (import error, etc.)
+            if last_started is not None and last_started in results:
+                start = last_started + 1  # child exited on purpose after a fatal GPU error
+                continue
+            if last_started is None:
+                # died before running any case (import / compile error)
                 msg = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
                 raise RuntimeError(f"{path.name} failed to load: {msg}")
             c = cases[last_started]

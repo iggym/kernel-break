@@ -92,7 +92,8 @@ examples/buggy/          realistic first-pass kernels with typical AI bugs
 examples/fixed/          corrected versions (all pass)
 examples/SAMPLE_REPORT.md
 runs/                    one folder per generation run: kernels + RESULTS.md
-ANTIGRAVITY_PROMPT.md    blind-generation prompt + setup
+ANTIGRAVITY_PROMPT.md    round 1: blind-generation prompt (Triton)
+ANTIGRAVITY_PROMPT_CUDA.md  round 2: same contract in hand-written CUDA C++
 CASE_FILE_TEMPLATE.md    write-up format
 FAILURE_MODES.md         bug-class cheat sheet
 ```
