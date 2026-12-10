@@ -1,6 +1,6 @@
 # Run 2: Antigravity agent, CUDA C++, 2026-12-10
 
-**Generator:** Google Antigravity (web), single agent. *Model / thinking level: to confirm.*
+**Generator:** Google Antigravity (web), single agent. **Gemini 4 Neon, Medium thinking level** (the default).
 **Prompt:** `ANTIGRAVITY_PROMPT_CUDA.md`, run blind.
 **Agent's own testing:** `py_compile` only. It reported no GPU, `nvcc` or `torch` in its VM.
 
