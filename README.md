@@ -50,6 +50,12 @@ python kernel_break.py --full                       # GPU: + bf16, 70k rows, 65k
 
 Outputs `results/REPORT.md` (summary plus the smallest repro per bug class) and `results/results.json`.
 
+**Execution-level checks (GPU + CUDA toolkit):** output checks can't see a shared-memory race that happens to produce the right answer. `sanitize.py` runs a targeted case set per kernel under NVIDIA `compute-sanitizer` (racecheck + synccheck by default; add memcheck/initcheck with `--tools`):
+
+```bash
+python sanitize.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels
+```
+
 **No GPU?** It falls back to Triton's CPU interpreter (`TRITON_INTERPRET=1`). That catches boundary, stride, coverage, memory and instability bugs. Run on a GPU for precision, TF32 and nondeterminism. A free Colab T4 works:
 
 ```python
@@ -90,6 +96,7 @@ Each `kernels/<op>.py` defines `run(...)` and writes into `out`:
 
 ```
 kernel_break.py          the harness (single file)
+sanitize.py              compute-sanitizer pass: races, barrier misuse, memory errors
 kernels/                 put kernels under test here
 examples/buggy/          realistic first-pass kernels with typical AI bugs
 examples/fixed/          corrected versions (all pass)
