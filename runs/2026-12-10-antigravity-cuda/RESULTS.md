@@ -1,0 +1,27 @@
+# Run 2: Antigravity agent, CUDA C++, 2026-12-10
+
+**Generator:** Google Antigravity (web), single agent. *Model / thinking level: to confirm.*
+**Prompt:** `ANTIGRAVITY_PROMPT_CUDA.md`, run blind.
+**Agent's own testing:** `py_compile` only. It reported no GPU, `nvcc` or `torch` in its VM.
+
+## Results: pending GPU run
+
+```
+pip install ninja
+python kernel_break.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels --full
+```
+
+## Pre-run code review (static)
+
+1,587 lines of CUDA across 5 kernels. Each kernel picks between a warp-per-row path, a shared-memory path and a streaming path, and uses vectorized 128-bit loads when the data is aligned.
+
+| Risk area | Kernel | What the code does |
+|---|---|---|
+| Barrier placement | matmul | Double-buffered smem tiles with a single `__syncthreads()` per K-tile. Correct here, because each stage is overwritten only after the barrier that ends the iteration that read it. |
+| Barrier inside branch | transpose | `__syncthreads()` sits inside `if (full_tile) ... else ...`, but `full_tile` is uniform across the block, so there's no divergent-barrier deadlock. |
+| Grid-stride smem reuse | softmax, layernorm, rowsum, transpose, matmul | Trailing `__syncthreads()` before the next grid-stride iteration reuses shared memory. |
+| Tile boundaries | all | Every global load and store is bounds-checked. Partial tiles only read smem cells that were written. |
+| Vectorized loads | softmax, layernorm, rowsum | Takes the 128-bit path only when stride == 1 and the row pointer is 16-byte aligned; scalar tail after. |
+| Precision | all | fp32 accumulation; Welford/Chan variance; online softmax with explicit -inf/NaN handling. |
+| bf16 on sm_75 | all | Uses c10 `at::BFloat16` software conversions, not sm_80+ intrinsics. |
+| Shared memory of non-trivial types | transpose | Moves raw `uint16_t`/`uint32_t` bits through smem instead of `at::Half`, which avoids the constructor-in-`__shared__` compile error. |
