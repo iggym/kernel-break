@@ -137,5 +137,7 @@ $("replay").onclick=replay;
 render(false);
 new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){replay();o.disconnect()}}).observe($("kernels"));
 </script>
+<!-- Cloudflare Web Analytics: cookieless page counts, same site token as iggym.github.io -->
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "bc1c0bc20ae642aaaed526b3de055796"}'></script>
 </body>
 </html>
