@@ -18,19 +18,19 @@
 
 No out-of-bounds writes, unwritten outputs, crashes or numeric mismatches. Every case ran twice to check for run-to-run nondeterminism, and none showed up.
 
-## Execution check: compute-sanitizer racecheck, clean
+## Execution checks: compute-sanitizer racecheck, synccheck, memcheck, all clean
 
-`python sanitize.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels --tools racecheck` on a Tesla T4. It ran 25 cases, picked to cover every code path (warp-per-row, shared-memory and streaming paths; full and partial tiles; contiguous, padded and transposed layouts):
+`python sanitize.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels --tools racecheck,synccheck,memcheck` on a Tesla T4. It ran 25 cases, picked to cover every code path (warp-per-row, shared-memory and streaming paths; full and partial tiles; contiguous, padded and transposed layouts):
 
-| Kernel | racecheck | Cases run (output check) |
-|---|---|---|
-| softmax | 0 hazards | 6/6 |
-| layernorm | 0 hazards | 6/6 |
-| rowsum | 0 hazards | 5/5 |
-| matmul | 0 hazards | 4/4 |
-| transpose | 0 hazards | 4/4 |
+| Kernel | racecheck | synccheck | memcheck | Cases run (output check) |
+|---|---|---|---|---|
+| softmax | 0 hazards | 0 errors | 0 errors | 6/6 |
+| layernorm | 0 hazards | 0 errors | 0 errors | 6/6 |
+| rowsum | 0 hazards | 0 errors | 0 errors | 5/5 |
+| matmul | 0 hazards | 0 errors | 0 errors | 4/4 |
+| transpose | 0 hazards | 0 errors | 0 errors | 4/4 |
 
-So there are no shared-memory races, including in the double-buffered matmul pipeline that relies on a single `__syncthreads()` per K-tile. The output checks show the right answers, and racecheck shows the kernels got them without racing.
+So there are no shared-memory races, no barriers that only some threads reach, and no out-of-bounds or misaligned accesses, including in the double-buffered matmul pipeline that relies on a single `__syncthreads()` per K-tile. The output checks show the right answers, and racecheck shows the kernels got them without racing.
 
 ## Code review (static, written before the GPU run)
 
