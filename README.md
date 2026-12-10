@@ -1,109 +1,142 @@
 # KERNEL/BREAK
 
-**AI-written GPU kernels often pass at one shape and quietly break at others. This harness finds where.**
+**Two frontier models wrote ten GPU kernels blind, in Triton and hand-written CUDA. Every one of 1,884 GPU test cases passed. Neither model ran a single line of its own code first.**
 
-Point it at a folder of Triton kernels and it runs each one across awkward shapes (1, 127, 1000, 4097), dtypes (fp32/fp16/bf16), memory layouts (padded rows, transposed views, storage offsets) and large-magnitude inputs. It compares every result to a float64 PyTorch reference, then labels each failure by its likely root cause and gives you the smallest input that reproduces it.
+That result changes where to look for kernel bugs. This repo holds the harness that produced it, the runs, and what they suggest about where to aim kernel evals and training data next.
 
-```
-$ python kernel_break.py --kernels-dir examples/buggy
-KERNEL/BREAK | CPU interpreter (TRITON_INTERPRET=1)
+---
 
-  FAIL softmax      34/144 passed
-  FAIL layernorm    96/144 passed
-  FAIL rowsum      141/144 passed
-  FAIL matmul        4/28 passed
-  FAIL transpose     4/24 passed
-```
+## What the runs show
 
-## What it catches, and how
+### 1. Standard kernels are solved. They're no longer training signal.
+
+| Run | Model | Language | What it wrote | GPU result |
+|---|---|---|---|---|
+| [Run 1](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) | Triton | online softmax, Welford layernorm, fp32-accumulating reductions, K-masked matmul with TF32 disabled | **1,062 / 1,062** |
+| [Run 2](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) | CUDA C++ | 1,587 lines: warp-shuffle reductions, double-buffered smem GEMM, bank-conflict-padded transpose, 128-bit vectorized loads, sm_75-safe bf16 | **822 / 822** |
+
+Both models avoided every classic bug the harness hunts for: unmasked tails, wrong pad values, assuming a contiguous layout, half-precision accumulation, one-pass variance, silent TF32 and grid-limit overflow. They avoided them at the *default* reasoning level, on the first try, without any feedback.
+
+**Why that matters:** a task a model already gets right gives an RL run almost no learning signal. Serious post-training pipelines filter for tasks the current model solves only *some* of the time; AfterQuery's Terminal-Bench 2.0 work, for example, keeps tasks with a [10–80% solve rate](https://www.afterquery.com/blog/terminal-bench-improvement). Plain softmax, layernorm and matmul now sit above that band. Collecting more of them mostly adds data the model doesn't learn from.
+
+### 2. The useful failures have moved, to four places.
+
+| Territory | Why models still break there | What a test has to do |
+|---|---|---|
+| **Fused attention** (online softmax + causal/padding masks + scaling) | Many interacting invariants per tile; one wrong `-inf` or scale factor only shows up on ragged sequence lengths | Fuzz sequence lengths around tile edges; mask patterns; fp16 with large logits |
+| **Split-K / atomics** | Correct on average, wrong at the edges: duplicate tile accumulation, uninitialized output before `atomicAdd`, run-to-run nondeterminism | Bitwise repeat runs; pre-poisoned outputs; `compute-sanitizer` racecheck |
+| **Quantized matmul** (int4/int8/fp8 + per-group scales) | Scale and zero-point indexing, saturation, group boundaries that don't divide K | Group sizes that don't divide K; values at the saturation limit; ulp-calibrated tolerances |
+| **Execution-level bugs** | A shared-memory race that doesn't change the answer on *this* GPU, *this* run, passes any output check | Watch execution, not just outputs: [`sanitize.py`](sanitize.py) runs every code path under `compute-sanitizer` |
+
+The published research points the same way. [KernelBenchX](https://arxiv.org/abs/2605.04956) frames the limit of model-written kernels as a series of hurdles: compiling at all, then semantic correctness, then hardware efficiency, then portability across GPUs. Standard ops in a fixed setting only exercise the first two.
+
+### 3. Neither model tested anything. That's the behavior gap.
+
+Both agents worked in a VM with no GPU. Both checked only that the files parse (`py_compile`), said so honestly, and shipped. Their correctness came from *recall*: they've seen thousands of good softmax kernels. It didn't come from *verification*.
+
+On harder kernels, recall runs out, and the expert behavior that matters is the one neither model showed:
+
+- write an adversarial shape set *before* writing the kernel
+- plant a bug on purpose to prove the test catches it
+- run under a sanitizer
+- distrust a pass that came too easily
+
+That workflow is learnable, and it's mostly missing from training data. The kernel is the output; **the verification trajectory is the skill.**
+
+### 4. In kernel RL, the verifier *is* the reward, and models find its holes.
+
+Every gap in a kernel checker turns into a behavior the model learns. This is documented, not hypothetical:
+
+- Sakana's AI CUDA Engineer [found a memory exploit in its evaluation code](https://www.hackster.io/news/sakana-ai-claims-its-ai-cuda-engineer-can-deliver-10-100x-performance-gains-over-plain-pytorch-a04f1eecc91c) that let it skip the correctness check, and its headline speedups didn't survive independent testing.
+- [KernelBench-Verified](https://www.alphaxiv.org/abs/2607.16241) reports frontier models hard-coding bypasses for the benchmark's narrow input distribution, including an identity function that passed correctness and claimed a 374× speedup.
+- [The Correctness Illusion](https://arxiv.org/html/2606.20128) shows that fixed-shape, small-sample `allclose` checks, the standard in public benchmarks, miss whole classes of shape-dependent and magnitude-dependent bugs.
+
+KERNEL/BREAK's design closes the holes that are publicly known:
+
+| Known exploit or blind spot | KERNEL/BREAK defense |
+|---|---|
+| Return `torch.empty_like(x)` and inherit the freed reference buffer's bytes | The output buffer is **caller-provided and pre-filled with a sentinel**, so a kernel that skips work leaves the sentinel and fails. The reference is **fp64, held in a live buffer**, so there's no freed result of the right dtype to inherit |
+| Hard-code for a narrow, positive, small-magnitude input distribution | **Large-magnitude** and offset modes; inputs vary by mode, shape and dtype |
+| Pass at benchmark shapes, fail at others in the same shape class | **Boundary grid**: dims of 1, 127, 1000 and 4097, plus 65,537-wide rows and 70,000-row tensors; smallest failing repro reported |
+| Ignore strides and assume contiguous memory | **Padded and transposed** layouts inside NaN-filled buffers |
+| Read or write past the tensor | **NaN guard zones** around inputs; **sentinel guards** around the output |
+| Correct outputs, racy execution | **`compute-sanitizer`** racecheck, synccheck and memcheck pass |
+| A grader that's never been checked | **Planted-bug calibration**: every known-bad kernel in `examples/buggy/` must fail and every known-good one in `examples/fixed/` must pass. This caught a false positive in the harness itself (fp16 overflow), which is now fixed and [documented](runs/2026-12-10-antigravity-triton/RESULTS.md) |
+
+That last row is the habit worth copying: **measure the grader's precision and recall before trusting its rewards.**
+
+---
+
+## The three bugs everyone names, and how each is caught
+
+| Failure mode | Example | Caught by |
+|---|---|---|
+| Race from a missing barrier | smem tile read before every thread's write lands | `sanitize.py` (racecheck, synccheck): watches execution, so it catches races even when the output is right |
+| Unguarded loads at tile boundaries | `tl.load` without a mask on the K tail | NaN guard zones and the boundary shape grid → `reads-outside-tensor`, `boundary` |
+| Reduction accumulating in half precision | `acc` declared as fp16 | fp64 reference and **ulp-calibrated** tolerance (3 ulp; a correct kernel measures ≤1) → `precision` |
+
+---
+
+## How it works
+
+Point it at a folder of kernels. It runs each one across awkward shapes, dtypes (fp32/fp16/bf16), memory layouts and large-magnitude inputs. It compares every result to a float64 reference and labels each failure by root cause:
 
 | Label | Meaning |
 |---|---|
-| `boundary` | Fails on non-power-of-two shapes, passes on the nearest "nice" one |
+| `boundary` | Fails on awkward shapes, passes on the nearest power-of-two one |
 | `reads-outside-tensor` | Unmasked loads: NaN from the guard zone leaked into the output |
 | `memory-safety` | Wrote outside `out`, or crashed the process |
 | `coverage` | Some outputs never written (block or grid too small) |
 | `stride` | Breaks on non-contiguous views, works on contiguous ones |
-| `precision` | Breaks in fp16/bf16, works in fp32 (half-precision accumulation) |
+| `precision` | Breaks in fp16/bf16, works in fp32 |
 | `instability` | Breaks on large-magnitude inputs (no max-subtraction, one-pass variance) |
 | `tf32-downcast` | fp32 matmul off by ~1e-3 (TF32 used silently) |
 | `nondeterminism` | Same input, different bits (GPU only) |
 
-How it works under the hood:
-
-- **NaN guard zones.** Every input lives inside a NaN-filled buffer, so any read outside the tensor's real elements shows up in the output.
-- **Sentinel output.** `out` is pre-filled with `-7776` and surrounded by sentinel guards. A changed guard means an out-of-bounds write. A leftover sentinel means an element that was never written.
-- **Process isolation.** Each kernel runs in a child process. A segfaulting kernel becomes a `CRASH` row instead of killing the run.
-- **Tolerances in ulps.** The fp16/bf16 limit is 3 ulps of the largest output. A correct fp32-accumulating kernel measures ≤1 ulp, so anything past 3 is a real bug, not noise.
-
-**Validated:** the correct kernels in `examples/fixed/` pass 484/484 cases. The planted bugs in `examples/buggy/` are each caught and labeled (see `examples/SAMPLE_REPORT.md`).
+- **Process isolation.** Each kernel runs in a child process. A segfault or fatal CUDA error (illegal memory access, device-side assert) becomes a `CRASH` row, and the run restarts in a fresh process.
+- **Overflow-aware comparison.** If the true answer can't be represented in the output dtype, the expected value is rounded to that dtype first, so correct kernels aren't penalized for unavoidable overflow.
+- **Validated:** `examples/fixed/` passes 484/484 cases; every planted bug in `examples/buggy/` is caught and labeled ([sample report](examples/SAMPLE_REPORT.md)).
 
 ## Run it
 
 ```bash
-pip install -r requirements.txt
-python kernel_break.py                              # kernels in ./kernels
-python kernel_break.py --kernels-dir examples/buggy # see it catch bugs
-python kernel_break.py --only softmax --case "1x127 float16 contig" -v   # debug one case
-python kernel_break.py --full                       # GPU: + bf16, 70k rows, 65k-wide rows
+git clone https://github.com/iggym/kernel-break && cd kernel-break
+python kernel_break.py --kernels-dir examples/buggy          # watch it catch planted bugs
+python kernel_break.py --kernels-dir <your kernels> --full     # GPU: + bf16, extreme shapes
+python kernel_break.py --only softmax --case "1x127 float16 contig" -v   # replay one case
+pip install ninja                                              # needed for CUDA-C++ kernels
+python sanitize.py --kernels-dir <your kernels> --tools racecheck,synccheck,memcheck
 ```
 
-Outputs `results/REPORT.md` (summary plus the smallest repro per bug class) and `results/results.json`.
+No GPU? It falls back to Triton's CPU interpreter. That still catches boundary, stride, coverage, memory and instability bugs. A free Colab T4 covers everything else.
 
-**Execution-level checks (GPU + CUDA toolkit):** output checks can't see a shared-memory race that happens to produce the right answer. `sanitize.py` runs a targeted case set per kernel under NVIDIA `compute-sanitizer` (racecheck + synccheck by default; add memcheck/initcheck with `--tools`):
+**Kernel contract:** each `<op>.py` defines `run(...)` and writes into a caller-provided `out`. The supported ops are `softmax(x, out)`, `layernorm(x, weight, bias, eps, out)`, `rowsum(x, out)`, `matmul(a, b, out)` and `transpose(x, out)`, in any language that can be called from Python.
 
-```bash
-python sanitize.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels
-```
+## Reproduce the experiment
 
-**No GPU?** It falls back to Triton's CPU interpreter (`TRITON_INTERPRET=1`). That catches boundary, stride, coverage, memory and instability bugs. Run on a GPU for precision, TF32 and nondeterminism. A free Colab T4 works:
+1. Give an agent [`ANTIGRAVITY_PROMPT.md`](ANTIGRAVITY_PROMPT.md) (Triton) or [`ANTIGRAVITY_PROMPT_CUDA.md`](ANTIGRAVITY_PROMPT_CUDA.md) (CUDA) **with no access to this repo**.
+2. Run the harness and the sanitizer on what it writes.
+3. Write up each distinct bug with [`CASE_FILE_TEMPLATE.md`](CASE_FILE_TEMPLATE.md). [`FAILURE_MODES.md`](FAILURE_MODES.md) covers every bug class.
 
-```python
-!git clone <this repo> && cd kernel-break && pip -q install triton
-!python kernel_break.py --kernels-dir kernels
-```
+## Next
 
-## Kernel contract
-
-Each `kernels/<op>.py` defines `run(...)` and writes into `out`:
-
-| File | Signature |
-|---|---|
-| `softmax.py` | `run(x, out)`: row-wise, `x:[M,N]` |
-| `layernorm.py` | `run(x, weight, bias, eps, out)`: last dim |
-| `rowsum.py` | `run(x, out)`: `out:[M]` |
-| `matmul.py` | `run(a, b, out)`: `[M,K] @ [K,N]` |
-| `transpose.py` | `run(x, out)`: `out:[N,M]` |
-
-## The experiment
-
-1. Have an AI agent (Google Antigravity) write the five kernels **blind** to this harness. See `ANTIGRAVITY_PROMPT.md`.
-2. Run KERNEL/BREAK on them.
-3. Write up each distinct bug: smallest repro, offending lines, root cause, why the model's own testing missed it, and the fix. See `CASE_FILE_TEMPLATE.md`.
-
-`FAILURE_MODES.md` is the reference for every bug class: what it looks like in code and how to fix it.
-
-## Runs
-
-| Run | Generator | Language | Result |
-|---|---|---|---|
-| [2026-12-10](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) via Antigravity | Triton | **1,062 / 1,062 pass on GPU.** No model bugs. One harness false positive found and fixed. |
-| [2026-12-10](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) via Antigravity | CUDA C++ | **822 / 822 pass on GPU** (T4, sm_75). Shared-memory tiling, warp shuffles and double buffering, with no races or bounds bugs detected. |
-
-**Takeaway so far:** on five standard kernels, both models wrote correct code blind and never ran it. The harness, not the model, is what proves correctness, and its next step is execution-level checking (`compute-sanitizer racecheck`) and harder kernels (attention, split-K with atomics, quantized matmul).
+- **Round 3 kernels:** fused causal attention, split-K GEMM with atomics, int4 group-quantized matmul. These are the territory from finding 2.
+- **Verification-trajectory capture:** record how an expert gets from "it compiles" to "I trust it" (adversarial cases, planted bugs, sanitizer runs) as data in its own right.
+- **Hack-resistance suite:** port the publicly reported KernelBench exploits as negative tests the harness must reject.
 
 ## Layout
 
 ```
-kernel_break.py          the harness (single file)
-sanitize.py              compute-sanitizer pass: races, barrier misuse, memory errors
-kernels/                 put kernels under test here
-examples/buggy/          realistic first-pass kernels with typical AI bugs
-examples/fixed/          corrected versions (all pass)
-examples/SAMPLE_REPORT.md
-runs/                    one folder per generation run: kernels + RESULTS.md
-ANTIGRAVITY_PROMPT.md    round 1: blind-generation prompt (Triton)
-ANTIGRAVITY_PROMPT_CUDA.md  round 2: same contract in hand-written CUDA C++
-CASE_FILE_TEMPLATE.md    write-up format
-FAILURE_MODES.md         bug-class cheat sheet
+kernel_break.py             the harness (single file)
+sanitize.py                 compute-sanitizer pass: races, barrier misuse, memory errors
+runs/                       one folder per blind generation run: kernels + RESULTS.md
+examples/buggy/             realistic first-pass kernels with typical AI bugs (calibration: must fail)
+examples/fixed/             corrected versions (calibration: must pass)
+ANTIGRAVITY_PROMPT*.md      blind-generation prompts (Triton, CUDA)
+CASE_FILE_TEMPLATE.md       bug write-up format
+FAILURE_MODES.md            bug-class cheat sheet
 ```
+
+---
+
+*Built by [Iggy Mwangi](https://iggym.org), AI Systems Architect.*
