@@ -4,6 +4,17 @@
 
 That result changes where to look for kernel bugs. This repo holds the harness that produced it, the runs, and what they suggest about where to aim kernel evals and training data next.
 
+```mermaid
+flowchart LR
+    P["Prompt + kernel contract<br/>(agent never sees the tests)"] --> A["AI agent<br/>Gemini 4 Hydrogen / Neon"]
+    A --> K["5 kernels<br/>Triton or CUDA C++"]
+    K --> H["kernel_break.py<br/>shape × dtype × layout fuzz<br/>NaN guards · sentinel output<br/>fp64 reference"]
+    K --> S["sanitize.py<br/>compute-sanitizer<br/>racecheck · synccheck · memcheck"]
+    H --> R["REPORT.md<br/>labeled failures +<br/>smallest repro"]
+    S --> R
+    C["Calibration set<br/>planted bugs must FAIL<br/>correct kernels must PASS"] -.->|"grade the grader first"| H
+```
+
 ---
 
 ## What the runs show
@@ -16,6 +27,8 @@ That result changes where to look for kernel bugs. This repo holds the harness t
 | [Run 2](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) | CUDA C++ | 1,587 lines: warp-shuffle reductions, double-buffered smem GEMM, bank-conflict-padded transpose, 128-bit vectorized loads, sm_75-safe bf16 | **822 / 822** |
 
 Both models avoided every classic bug the harness hunts for: unmasked tails, wrong pad values, assuming a contiguous layout, half-precision accumulation, one-pass variance, silent TF32 and grid-limit overflow. They avoided them at the *default* reasoning level, on the first try, without any feedback.
+
+![Pass rates on a Tesla T4: planted-bug kernels pass 14–94% of cases; both models' kernels pass 100%](assets/calibration-vs-models.svg)
 
 **Why that matters:** a task a model already gets right gives an RL run almost no learning signal. Serious post-training pipelines filter for tasks the current model solves only *some* of the time; AfterQuery's Terminal-Bench 2.0 work, for example, keeps tasks with a [10–80% solve rate](https://www.afterquery.com/blog/terminal-bench-improvement). Plain softmax, layernorm and matmul now sit above that band. Collecting more of them mostly adds data the model doesn't learn from.
 
@@ -79,6 +92,8 @@ That last row is the habit worth copying: **measure the grader's precision and r
 
 ## How it works
 
+![Heatmap: a buggy softmax passes at widths 1, 16 and 128 and fails at 127, 1000 and 4097, and on every padded and large-magnitude case](assets/heatmap-buggy-softmax.svg)
+
 Point it at a folder of kernels. It runs each one across awkward shapes, dtypes (fp32/fp16/bf16), memory layouts and large-magnitude inputs. It compares every result to a float64 reference and labels each failure by root cause:
 
 | Label | Meaning |
@@ -92,6 +107,8 @@ Point it at a folder of kernels. It runs each one across awkward shapes, dtypes 
 | `instability` | Breaks on large-magnitude inputs (no max-subtraction, one-pass variance) |
 | `tf32-downcast` | fp32 matmul off by ~1e-3 (TF32 used silently) |
 | `nondeterminism` | Same input, different bits (GPU only) |
+
+![Inputs sit between NaN guard zones; the output is pre-filled with a -7776 sentinel and flanked by sentinel guards](assets/guard-zones.svg)
 
 - **Process isolation.** Each kernel runs in a child process. A segfault or fatal CUDA error (illegal memory access, device-side assert) becomes a `CRASH` row, and the run restarts in a fresh process.
 - **Overflow-aware comparison.** If the true answer can't be represented in the output dtype, the expected value is rounded to that dtype first, so correct kernels aren't penalized for unavoidable overflow.
@@ -135,6 +152,7 @@ examples/fixed/             corrected versions (calibration: must pass)
 ANTIGRAVITY_PROMPT*.md      blind-generation prompts (Triton, CUDA)
 CASE_FILE_TEMPLATE.md       bug write-up format
 FAILURE_MODES.md            bug-class cheat sheet
+assets/                     README figures (charts generated from real run data)
 ```
 
 ---
