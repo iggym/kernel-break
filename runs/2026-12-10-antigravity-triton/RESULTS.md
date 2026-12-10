@@ -1,6 +1,6 @@
 # Run 1: Antigravity agent, Triton, 2026-12-10
 
-**Generator:** Google Antigravity (web), single agent, default thinking level. *Model name: TBD.*
+**Generator:** Google Antigravity (web), single agent: **Gemini 4 Hydrogen, Medium thinking level** (the default).
 **Prompt:** `ANTIGRAVITY_PROMPT.md`, run blind: no access to the harness.
 **Agent's own testing:** `py_compile` only. It reported that torch, triton and a GPU were not available in its VM.
 

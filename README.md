@@ -81,7 +81,7 @@ Each `kernels/<op>.py` defines `run(...)` and writes into `out`:
 
 | Run | Generator | Language | Result |
 |---|---|---|---|
-| [2026-12-10](runs/2026-12-10-antigravity-triton/RESULTS.md) | Google Antigravity agent (default effort) | Triton | **1,062 / 1,062 pass on GPU.** No model bugs. One harness false positive found and fixed. |
+| [2026-12-10](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) via Antigravity | Triton | **1,062 / 1,062 pass on GPU.** No model bugs. One harness false positive found and fixed. |
 
 ## Layout
 
