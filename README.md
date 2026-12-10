@@ -1,5 +1,9 @@
 # KERNEL/BREAK
 
+![KERNEL/BREAK: animated sweep of real test cases. Planted-bug kernels light up red and green; both frontier models' kernels pass every case](assets/hero.svg)
+
+**▶ [Open the live explorer](https://iggym.github.io/kernel-break/)**: replay every test case from every run, filter failures by cause, and tap any case for its repro command.
+
 **Two frontier models wrote ten GPU kernels blind, in Triton and hand-written CUDA. Every one of 1,644 GPU test cases passed. Neither model ran a single line of its own code first.**
 
 That result changes where to look for kernel bugs. This repo holds the harness that produced it, the runs, and what they suggest about where to aim kernel evals and training data next.
@@ -152,7 +156,8 @@ examples/fixed/             corrected versions (calibration: must pass)
 ANTIGRAVITY_PROMPT*.md      blind-generation prompts (Triton, CUDA)
 CASE_FILE_TEMPLATE.md       bug write-up format
 FAILURE_MODES.md            bug-class cheat sheet
-assets/                     README figures (charts generated from real run data)
+assets/                     README figures, incl. animated SVGs (generated from real run data)
+docs/index.html             live explorer page (GitHub Pages)
 ```
 
 ---
