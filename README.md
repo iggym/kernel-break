@@ -82,6 +82,9 @@ Each `kernels/<op>.py` defines `run(...)` and writes into `out`:
 | Run | Generator | Language | Result |
 |---|---|---|---|
 | [2026-12-10](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) via Antigravity | Triton | **1,062 / 1,062 pass on GPU.** No model bugs. One harness false positive found and fixed. |
+| [2026-12-10](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) via Antigravity | CUDA C++ | **822 / 822 pass on GPU** (T4, sm_75). Shared-memory tiling, warp shuffles and double buffering, with no races or bounds bugs detected. |
+
+**Takeaway so far:** on five standard kernels, both models wrote correct code blind and never ran it. The harness, not the model, is what proves correctness, and its next step is execution-level checking (`compute-sanitizer racecheck`) and harder kernels (attention, split-K with atomics, quantized matmul).
 
 ## Layout
 

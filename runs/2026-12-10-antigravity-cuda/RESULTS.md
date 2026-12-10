@@ -4,14 +4,23 @@
 **Prompt:** `ANTIGRAVITY_PROMPT_CUDA.md`, run blind.
 **Agent's own testing:** `py_compile` only. It reported no GPU, `nvcc` or `torch` in its VM.
 
-## Results: pending GPU run
+## Results: 822 / 822 on GPU
 
-```
-pip install ninja
-python kernel_break.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels --full
-```
+`python kernel_break.py --kernels-dir runs/2026-12-10-antigravity-cuda/kernels --full` (after `pip install ninja`). Tesla T4 (Colab). All five extensions compiled for sm_75 on the first try.
 
-## Pre-run code review (static)
+| Kernel | Cases | Pass |
+|---|---|---|
+| softmax | 240 | 240 |
+| layernorm | 240 | 240 |
+| rowsum | 240 | 240 |
+| matmul | 54 | 54 |
+| transpose | 48 | 48 |
+
+No out-of-bounds writes, unwritten outputs, crashes or numeric mismatches. Every case ran twice to check for run-to-run nondeterminism, and none showed up.
+
+**Limits of this result:** the harness checks outputs. It doesn't watch execution. A shared-memory race that happens not to change the output across two runs on a T4 would pass. The right tool for that is `compute-sanitizer --tool racecheck` (see FAILURE_MODES.md), which is the next addition to this harness.
+
+## Code review (static, written before the GPU run)
 
 1,587 lines of CUDA across 5 kernels. Each kernel picks between a warp-per-row path, a shared-memory path and a streaming path, and uses vectorized 128-bit loads when the data is aligned.
 
