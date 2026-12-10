@@ -1,6 +1,6 @@
 # KERNEL/BREAK
 
-**Two frontier models wrote ten GPU kernels blind, in Triton and hand-written CUDA. Every one of 1,884 GPU test cases passed. Neither model ran a single line of its own code first.**
+**Two frontier models wrote ten GPU kernels blind, in Triton and hand-written CUDA. Every one of 1,644 GPU test cases passed. Neither model ran a single line of its own code first.**
 
 That result changes where to look for kernel bugs. This repo holds the harness that produced it, the runs, and what they suggest about where to aim kernel evals and training data next.
 
@@ -23,7 +23,7 @@ flowchart LR
 
 | Run | Model | Language | What it wrote | GPU result |
 |---|---|---|---|---|
-| [Run 1](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) | Triton | online softmax, Welford layernorm, fp32-accumulating reductions, K-masked matmul with TF32 disabled | **1,062 / 1,062** |
+| [Run 1](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) | Triton | online softmax, Welford layernorm, fp32-accumulating reductions, K-masked matmul with TF32 disabled | **822 / 822** |
 | [Run 2](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) | CUDA C++ | 1,587 lines: warp-shuffle reductions, double-buffered smem GEMM, bank-conflict-padded transpose, 128-bit vectorized loads, sm_75-safe bf16 | **822 / 822** |
 
 Both models avoided every classic bug the harness hunts for: unmasked tails, wrong pad values, assuming a contiguous layout, half-precision accumulation, one-pass variance, silent TF32 and grid-limit overflow. They avoided them at the *default* reasoning level, on the first try, without any feedback.

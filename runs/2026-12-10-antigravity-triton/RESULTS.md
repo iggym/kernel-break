@@ -4,7 +4,7 @@
 **Prompt:** `ANTIGRAVITY_PROMPT.md`, run blind: no access to the harness.
 **Agent's own testing:** `py_compile` only. It reported that torch, triton and a GPU were not available in its VM.
 
-## Results: 1,062 / 1,062 on GPU
+## Results: 822 / 822 on GPU
 
 `python kernel_break.py --kernels-dir runs/2026-12-10-antigravity-triton/kernels --full`. Tesla T4 (Colab), torch 2.14.1, triton 3.8.0.
 
@@ -16,7 +16,7 @@
 | matmul | 54 | 54 |
 | transpose | 48 | 48 |
 
-\* The first run reported 239/240. The one failure, `2x65537 float16 large`, was a **harness false positive**: the true row sum (~524,000) exceeds fp16's maximum (65,504), so every correct kernel must return `inf`. The harness now compares overflowing outputs against the reference rounded to the output dtype. That fix is in `kernel_break.py`, and the buggy and fixed example suites were re-run without regressions.
+\* The first run reported 239/240 for rowsum (821/822 overall). The one failure, `2x65537 float16 large`, was a **harness false positive**: the true row sum (~524,000) exceeds fp16's maximum (65,504), so every correct kernel must return `inf`. The harness now compares overflowing outputs against the reference rounded to the output dtype. That fix is in `kernel_break.py`, and the buggy and fixed example suites were re-run without regressions.
 
 ## What the model got right
 
