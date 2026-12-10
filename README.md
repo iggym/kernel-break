@@ -77,6 +77,12 @@ Each `kernels/<op>.py` defines `run(...)` and writes into `out`:
 
 `FAILURE_MODES.md` is the reference for every bug class: what it looks like in code and how to fix it.
 
+## Runs
+
+| Run | Generator | Language | Result |
+|---|---|---|---|
+| [2026-12-10](runs/2026-12-10-antigravity-triton/RESULTS.md) | Google Antigravity agent (default effort) | Triton | **1,062 / 1,062 pass on GPU.** No model bugs. One harness false positive found and fixed. |
+
 ## Layout
 
 ```
@@ -85,6 +91,7 @@ kernels/                 put kernels under test here
 examples/buggy/          realistic first-pass kernels with typical AI bugs
 examples/fixed/          corrected versions (all pass)
 examples/SAMPLE_REPORT.md
+runs/                    one folder per generation run: kernels + RESULTS.md
 ANTIGRAVITY_PROMPT.md    blind-generation prompt + setup
 CASE_FILE_TEMPLATE.md    write-up format
 FAILURE_MODES.md         bug-class cheat sheet

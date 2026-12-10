@@ -267,6 +267,20 @@ def run_case(fn, case: Case, verbose: bool = False) -> Result:
     o = out.double().cpu()
     r = ref.cpu()
 
+    # If the true answer can't be represented in the output dtype (e.g. a row sum of
+    # 524,000 in fp16, max 65,504), every correct kernel must overflow too. Compare those
+    # elements against the reference rounded to the output dtype, not the exact value.
+    r_cast = r.to(DTYPES[case.dtype]).double()
+    overflow = ~torch.isfinite(r_cast) & torch.isfinite(r)
+    if overflow.any():
+        if not torch.equal(o[overflow], r_cast[overflow]):
+            res.status = "MISMATCH"
+            res.detail = "true result overflows the output dtype; kernel did not return the matching inf"
+            return res
+        o = o.clone(); r = r.clone()
+        o[overflow] = 0.0; r[overflow] = 0.0
+        res.detail = f"{int(overflow.sum())} output(s) overflow {case.dtype}; kernel matched the expected inf"
+
     # Unwritten elements
     unwritten = (out.cpu() == SENTINEL) & (r != SENTINEL)
     if unwritten.any():
