@@ -28,9 +28,9 @@ flowchart LR
 | Run | Model | Language | What it wrote | GPU result |
 |---|---|---|---|---|
 | [Run 1](runs/2026-12-10-antigravity-triton/RESULTS.md) | Gemini 4 Hydrogen (Medium) | Triton | online softmax, Welford layernorm, fp32-accumulating reductions, K-masked matmul with TF32 disabled | **822 / 822** |
-| [Run 2](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) | CUDA C++ | 1,587 lines: warp-shuffle reductions, double-buffered smem GEMM, bank-conflict-padded transpose, 128-bit vectorized loads, sm_75-safe bf16 | **822 / 822** |
+| [Run 2](runs/2026-12-10-antigravity-cuda/RESULTS.md) | Gemini 4 Neon (Medium) | CUDA C++ | 1,587 lines: warp-shuffle reductions, double-buffered smem GEMM, bank-conflict-padded transpose, 128-bit vectorized loads, sm_75-safe bf16 | **822 / 822**, racecheck clean |
 
-Both models avoided every classic bug the harness hunts for: unmasked tails, wrong pad values, assuming a contiguous layout, half-precision accumulation, one-pass variance, silent TF32 and grid-limit overflow. They avoided them at the *default* reasoning level, on the first try, without any feedback.
+Both models avoided every classic bug the harness hunts for, and Neon's CUDA also ran clean under `compute-sanitizer` racecheck across every code path: unmasked tails, wrong pad values, assuming a contiguous layout, half-precision accumulation, one-pass variance, silent TF32 and grid-limit overflow. They avoided them at the *default* reasoning level, on the first try, without any feedback.
 
 ![Pass rates on a Tesla T4: planted-bug kernels pass 14–94% of cases; both models' kernels pass 100%](assets/calibration-vs-models.svg)
 
